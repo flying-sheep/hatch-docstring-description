@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { filter: "blob:none", fetch-depth: 0 }
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with: { enable-cache: false }
       - id: get-envs
         run: |
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.env.python }}
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: uv tool install hatch
       - run: hatch test --cover
       - run: hatch run ${{ matrix.env.name }}:coverage xml
