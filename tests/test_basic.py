@@ -72,17 +72,20 @@ def mk_multi_pkg_proj(tmp_path: Path, pkg_loc: Literal[".", "src"]) -> Callable[
     return make
 
 
-def get_hook_cls() -> type[ReadDescriptionHook]:
-    pm = PluginManager()
-    pm.metadata_hook.collect(include_third_party=True)
-    plugin = pm.manager.get_plugin("docstring-description")
-    return plugin.hatch_register_metadata_hook()
+def get_hook_cls(pm: PluginManager | None = None) -> type[ReadDescriptionHook]:
+    pm = pm or PluginManager()
+    hook_cls = pm.metadata_hook.get("docstring-description")
+    assert hook_cls is not None
+    return hook_cls
 
 
 def mk_hook(project_path: Path) -> tuple[ReadDescriptionHook, dict[str, Any]]:
-    hook_cls = get_hook_cls()
-    hook = hook_cls(project_path, {})
-    metadata = ProjectMetadata(project_path, None).config["project"]
+    pm = PluginManager()
+    project_metadata = ProjectMetadata(project_path, pm)
+    hook_cls = get_hook_cls(pm)
+    hook_config = project_metadata.hatch.metadata.hook_config.get("docstring-description", {})
+    hook = hook_cls(project_path, hook_config)
+    metadata = project_metadata.config["project"]
     return hook, metadata
 
 
@@ -127,15 +130,36 @@ def test_e2e(basic_project: Path, tmp_path: Path) -> None:
     assert metadata.summary == "A docstring."
 
 
-@pytest.mark.xfail(reason="plugin_manager.metadata_hook.get('...') doesn’t work yet")
 def test_explicit(basic_project: Path, pkg_loc: Literal[".", "src"]) -> None:
     prefix = "src/" if pkg_loc == "src" else ""
     (basic_project / pkg_loc / "mypkg" / "core.py").write_text('"""A docstring somewhere else."""\n')
     with (basic_project / "pyproject.toml").open("a") as proj_file:
-        proj_file.write(f"path = ['{prefix}mypkg/core.py']\n")
+        proj_file.write(f"path = '{prefix}mypkg/core.py'\n")
     hook, metadata = mk_hook(basic_project)
     hook.update(metadata)
     assert metadata["description"] == "A docstring somewhere else."
+
+
+def test_e2e_explicit(basic_project: Path, pkg_loc: Literal[".", "src"], tmp_path: Path) -> None:
+    prefix = "src/" if pkg_loc == "src" else ""
+    (basic_project / pkg_loc / "mypkg" / "core.py").write_text('"""A docstring somewhere else."""\n')
+    with (basic_project / "pyproject.toml").open("a") as proj_file:
+        proj_file.write(f"path = '{prefix}mypkg/core.py'\n")
+    out_dir = tmp_path / "dist"
+    build_package(
+        srcdir=basic_project,
+        outdir=out_dir,
+        distributions=["wheel"],
+        isolation=False,
+    )
+    with (
+        zipfile.ZipFile(out_dir / "mypkg-1.0-py3-none-any.whl", "r") as whl,
+        whl.open("mypkg-1.0.dist-info/METADATA") as metadata_file,
+    ):
+        metadata = Metadata.from_email(metadata_file.read().decode("utf-8"))
+    assert metadata.name == "mypkg"
+    assert metadata.dynamic is None
+    assert metadata.summary == "A docstring somewhere else."
 
 
 def test_multi_package(mk_multi_pkg_proj: Callable[[str], Path]) -> None:
